@@ -12,6 +12,9 @@ const EMAIL_ADMIN_ON_COMMENT = true;
 // Chat: dung lượng tối đa mỗi file gửi kèm (byte)
 const CHAT_MAX_FILE = 10 * 1024 * 1024;
 const CHAT_COLS = ['id','at','who','txt','fname','furl','fid','mime','size'];
+// Ảnh đại diện: lưu dạng data URL (ảnh đã thu nhỏ trên trình duyệt) trong sheet "Avatars"
+const AV_COLS = ['name', 'ver', 'data'];
+const AV_MAX_LEN = 48000;   // ô Google Sheet chứa tối đa 50.000 ký tự
 const TEAM_HEAD = ['Tên', 'Mã PIN', 'Email (nhận nhắc việc)', 'Quản trị (TRUE/FALSE)', 'Tên đăng nhập'];
 const ST = {moi:'Mới giao', lam:'Đang làm', duyet:'Chờ duyệt', xong:'Hoàn thành'};
 // Danh sách mặc định khi chạy setup() lần đầu — sửa tên trực tiếp trong sheet "Team" sau đó.
@@ -54,6 +57,7 @@ function setup() {
   const s1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('Trang tính1');
   if (s1 && s1.getLastRow() === 0 && ss.getSheets().length > 2) ss.deleteSheet(s1);
   chatSheet_();
+  avSheet_();
   Logger.log('Xong. Mở sheet "Team" để xem mã PIN và điền email từng người.');
 }
 
@@ -205,9 +209,62 @@ function payload_(m) {
   const all = readTasks_();
   const chat = readChat_(60).map(x => ({at: x.at, who: x.who, txt: x.txt ? x.txt.slice(0, 120) : (x.fname ? '📎 ' + x.fname : '')}));
   return JSON.stringify({me: {name: m.name, admin: m.admin, user: m.user}, team: readTeam_().map(x => x.name),
-    tasks: all, chat: chat});  // ai cũng xem được việc của cả tổ; quyền sửa kiểm tra ở find_()
+    tasks: all, chat: chat, av: avVers_()});  // ai cũng xem được việc của cả tổ; quyền sửa kiểm tra ở find_()
 }
 function getData(tok) { return payload_(who_(tok)); }
+
+/* ================= Ảnh đại diện ================= */
+function avSheet_() {
+  const ss = SpreadsheetApp.getActive();
+  let s = ss.getSheetByName('Avatars');
+  if (!s) {
+    s = ss.insertSheet('Avatars');
+    s.getRange(1, 1, 1, AV_COLS.length).setValues([AV_COLS]).setFontWeight('bold');
+    s.getRange('A:C').setNumberFormat('@');
+    s.setFrozenRows(1);
+  }
+  return s;
+}
+function readAv_() {
+  const s = avSheet_(), n = s.getLastRow();
+  if (n < 2) return [];
+  return s.getRange(2, 1, n - 1, AV_COLS.length).getDisplayValues()
+    .filter(r => r[0] && r[2]).map(r => ({name: r[0], ver: r[1], data: r[2]}));
+}
+/* Chỉ gửi phiên bản ảnh (nhẹ) trong mỗi lần làm mới; trình duyệt tự tải ảnh khi có thay đổi */
+function avVers_() {
+  const s = avSheet_(), n = s.getLastRow(), o = {};
+  if (n < 2) return o;
+  s.getRange(2, 1, n - 1, 2).getDisplayValues().forEach(r => { if (r[0] && r[1]) o[r[0]] = r[1]; });
+  return o;
+}
+function getAvatars(tok) {
+  who_(tok);
+  const o = {};
+  readAv_().forEach(a => o[a.name] = {v: a.ver, d: a.data});
+  return JSON.stringify(o);
+}
+/* Đặt ảnh đại diện của chính mình; quản trị đặt được cho người khác. data rỗng = xóa ảnh */
+function setAvatar(tok, data, forName) {
+  return withLock_(() => {
+    const m = who_(tok);
+    const name = forName && forName !== m.name ? forName : m.name;
+    if (name !== m.name) {
+      if (!m.admin) throw new Error('Chỉ quản trị mới đổi được ảnh của người khác.');
+      if (!readTeam_().some(x => x.name === name)) throw new Error('Không tìm thấy thành viên.');
+    }
+    data = String(data || '');
+    if (data && !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(data)) throw new Error('Ảnh không hợp lệ.');
+    if (data.length > AV_MAX_LEN) throw new Error('Ảnh quá lớn, hãy chọn ảnh khác.');
+    const s = avSheet_(), n = s.getLastRow();
+    const names = n > 1 ? s.getRange(2, 1, n - 1, 1).getDisplayValues().map(r => r[0]) : [];
+    const i = names.indexOf(name);
+    const ver = data ? Date.now().toString(36) : '';
+    if (!data) { if (i >= 0) s.deleteRow(i + 2); }
+    else s.getRange(i >= 0 ? i + 2 : n + 1, 1, 1, 3).setNumberFormat('@').setValues([[name, ver, data]]);
+    return JSON.stringify({name: name, v: ver});
+  });
+}
 
 /* ================= Chat cả tổ ================= */
 function chatSheet_() {

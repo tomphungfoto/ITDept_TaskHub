@@ -52,6 +52,13 @@ main{padding:16px 0 80px}
 .people{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
 .pc{background:var(--card);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:10px}
 .pc h3{font-size:22px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.av{display:inline-grid;place-items:center;flex:none;border-radius:50%;overflow:hidden;font-weight:700;color:#0a2540;vertical-align:middle;line-height:1;user-select:none}
+.av img{width:100%;height:100%;object-fit:cover;display:block}
+.avbox{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.avbox .acts{margin:0}
+.m .av{margin-right:4px}
+@media(max-width:480px){.me .hi{display:none}}
+.cmsg small .av,.cm li small .av{margin-right:6px}
 .pst{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .pst div{background:var(--bg);border-radius:10px;padding:8px 10px}
 .pst b{display:block;font-size:22px;line-height:1.1}
@@ -189,7 +196,7 @@ input[type=range]{padding:0!important;accent-color:var(--sky)}
 <header class="wrap">
   <div class="top">
     <h1><b>IT Dept</b> - Task Hub</h1>
-    <div class="me"><button id="bell" aria-label="Ý kiến mới">🔔<span id="bellN"></span></button>Xin chào <b id="meName"></b><button id="pinBtn">Tài khoản</button><button id="outBtn">Đăng xuất</button></div>
+    <div class="me"><button id="bell" aria-label="Ý kiến mới">🔔<span id="bellN"></span></button><span id="meAv"></span><span class="hi">Xin chào </span><b id="meName"></b><button id="pinBtn">Tài khoản</button><button id="outBtn">Đăng xuất</button></div>
   </div>
   <div class="stats" id="stats">
     <div><b>–</b><span>Đang mở</span></div><div class="bad"><b>–</b><span>Quá hạn</span></div><div class="soon"><b>–</b><span>Hạn ≤ 2 ngày</span></div><div class="done"><b>–</b><span>Xong tuần này</span></div>
@@ -245,6 +252,61 @@ const open=a=>a.filter(t=>t.status!=="xong");
 const me=()=>ME?ME.name:"";
 const adm=()=>!!(ME&&ME.admin);
 const vt=()=>adm()?team:[me()];
+/* ---------- ảnh đại diện ---------- */
+let AV={};try{AV=JSON.parse(ls.get("tth_av","{}"))||{}}catch(e){AV={}}
+let avLoading=false;
+const AVC=["#8fd3ff","#7be0b4","#ffd27a","#ff9fbd","#c3b5ff","#9be7e1","#ffb98a"];
+function initials(n){const w=String(n||"?").trim().split(/\s+/).filter(Boolean);return((w.length>1?w[w.length-2][0]:"")+(w.length?w[w.length-1][0]:"?")).toUpperCase()}
+function av(n,sz){
+  sz=sz||28;const a=AV[n];const st=`width:${sz}px;height:${sz}px;font-size:${Math.round(sz*.4)}px`;
+  if(a&&/^data:image\//.test(a.d))return `<span class="av" style="${st}"><img src="${a.d}" alt="" loading="lazy"></span>`;
+  let h=0;for(const c of String(n||""))h=(h*31+c.charCodeAt(0))>>>0;
+  return `<span class="av" style="${st};background:${AVC[h%AVC.length]}" aria-hidden="true">${esc(initials(n))}</span>`;
+}
+async function syncAv(vers){
+  vers=vers||{};
+  const stale=Object.keys(vers).some(n=>!AV[n]||AV[n].v!==vers[n])||Object.keys(AV).some(n=>!vers[n]);
+  if(!stale||avLoading)return;
+  avLoading=true;
+  try{AV=JSON.parse(await run("getAvatars",tok));ls.set("tth_av",JSON.stringify(AV));drawAv()}
+  catch(e){}finally{avLoading=false}
+}
+function drawAv(){
+  if(ME)$("meAv").innerHTML=av(ME.name,32)+" ";
+  if(!$("ov").classList.contains("on"))render();
+  if(chatOpen)drawChat();
+  if(S.modal&&S.modal.kind==="pin"&&$("a_prev"))$("a_prev").innerHTML=av(ME.name,96);
+}
+/* Cắt vuông giữa ảnh, thu nhỏ 200px, nén JPEG cho vừa ô Sheet */
+function shrinkImg(file){
+  return new Promise((res,rej)=>{
+    const url=URL.createObjectURL(file),img=new Image();
+    img.onload=()=>{
+      URL.revokeObjectURL(url);
+      const S0=Math.min(img.naturalWidth,img.naturalHeight);if(!S0)return rej(new Error("Không đọc được ảnh."));
+      const c=document.createElement("canvas"),D=200;c.width=c.height=D;
+      const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,D,D);
+      g.drawImage(img,(img.naturalWidth-S0)/2,(img.naturalHeight-S0)/2,S0,S0,0,0,D,D);
+      let q=.85,d=c.toDataURL("image/jpeg",q);
+      while(d.length>45000&&q>.3){q-=.1;d=c.toDataURL("image/jpeg",q)}
+      d.length>45000?rej(new Error("Ảnh quá lớn, hãy chọn ảnh khác.")):res(d);
+    };
+    img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error("File không phải ảnh hoặc định dạng chưa hỗ trợ (hãy dùng JPG/PNG)."))};
+    img.src=url;
+  });
+}
+async function saveAv(data,forName){
+  const msg=$("a_msg");msg.style.color="var(--mute)";msg.textContent=data?"Đang tải ảnh lên…":"Đang xóa…";
+  try{
+    const r=JSON.parse(await run("setAvatar",tok,data,forName||""));
+    if(r.v)AV[r.name]={v:r.v,d:data};else delete AV[r.name];
+    ls.set("tth_av",JSON.stringify(AV));drawAv();
+    if($("a_who"))$("a_prev").innerHTML=av(r.name,96);
+    msg.style.color="var(--ok)";msg.textContent=data?"Đã cập nhật ảnh đại diện.":"Đã xóa ảnh đại diện.";
+  }catch(x){const t=String(x.message||x);if(t.includes("AUTH")){doLogout("Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.");return}msg.style.color="var(--pink)";msg.textContent=t.replace(/^Error:\s*/,"")}
+}
+const avTarget=()=>($("a_who")&&$("a_who").value)||me();
+
 function note(t){$("note").textContent=t||"";}
 
 function info(t){
@@ -267,7 +329,7 @@ function renderStats(){
 }
 function card(t){
   const f=info(t),p=PR[t.prio]||PR.tb;
-  return `<div class="t${f.x?" x":""}" data-id="${esc(t.id)}"><i class="p" style="background:${p[1]}"></i><div><h3>${esc(t.title)}</h3><div class="m"><span>👤 ${ppl(t)}</span>${f.lab?`<span class="${f.cls}">${esc(f.lab)}</span>`:""}${t.pct&&!f.x?`<span>${Number(t.pct)|0}%</span>`:""}${t.note?`<span>📝 Ghi chú</span>`:""}${(t.cmts||[]).length?`<span>💬 ${(t.cmts||[]).length}</span>`:""}</div></div><span class="chip c-${esc(t.status)}">${esc(ST[t.status]||t.status)}</span></div>`;
+  return `<div class="t${f.x?" x":""}" data-id="${esc(t.id)}"><i class="p" style="background:${p[1]}"></i><div><h3>${esc(t.title)}</h3><div class="m"><span>${t.who?av(t.who,20):"👤 "}${ppl(t)}</span>${f.lab?`<span class="${f.cls}">${esc(f.lab)}</span>`:""}${t.pct&&!f.x?`<span>${Number(t.pct)|0}%</span>`:""}${t.note?`<span>📝 Ghi chú</span>`:""}${(t.cmts||[]).length?`<span>💬 ${(t.cmts||[]).length}</span>`:""}</div></div><span class="chip c-${esc(t.status)}">${esc(ST[t.status]||t.status)}</span></div>`;
 }
 function renderTong(){
   const ws=weekStart();
@@ -275,7 +337,7 @@ function renderTong(){
     const mine=tasks.filter(t=>inv(t,n)),o=open(mine),nph=o.filter(t=>t.who!==n).length,late=o.filter(t=>info(t).late).length;
     const c={moi:0,lam:0,duyet:0};o.forEach(t=>c[t.status]=(c[t.status]||0)+1);
     const tot=Math.max(o.length,1);
-    return `<div class="pc"><h3>${esc(n)}${late?`<span class="chip" style="background:var(--pink)">${late} quá hạn</span>`:""}</h3>
+    return `<div class="pc"><h3>${av(n,40)}${esc(n)}${late?`<span class="chip" style="background:var(--pink)">${late} quá hạn</span>`:""}</h3>
     <div class="pst"><div><b>${o.length-nph}</b><span>Chủ trì</span></div><div><b>${nph}</b><span>Phối hợp</span></div><div class="ok"><b>${mine.filter(t=>t.status==="xong"&&(t.done||"")>=ws).length}</b><span>Xong tuần này</span></div></div>
     <div class="bar">${o.length?`<i style="width:${c.moi/tot*100}%;background:#2a5a8c"></i><i style="width:${c.lam/tot*100}%;background:var(--sky)"></i><i style="width:${c.duyet/tot*100}%;background:var(--warn)"></i>`:""}</div>
     <ul class="mini">${sortT(o).slice(0,4).map(t=>{const f=info(t);return `<li data-id="${esc(t.id)}"><span>${t.who!==n?"<em style=\"color:var(--mute)\">[PH]</em> ":""}${esc(t.title)}</span><span class="${f.cls}">${esc(f.lab)}</span></li>`}).join("")||`<li style="color:var(--mute);cursor:default">Không có việc đang mở</li>`}</ul>
@@ -381,7 +443,7 @@ function openFeed(){
 function drawCmts(){
   const el=$("cmtList");if(!el||!S.modal)return;const t=tasks.find(x=>x.id===S.modal.id);if(!t)return;
   const c=t.cmts||[];$("cmtN").textContent=c.length?"("+c.length+")":"";
-  el.innerHTML=c.map(x=>`<li class="${x.who===me()?"mine":""}"><small>${esc(x.who)} · ${esc(fmt(x.at))}</small>${esc(x.txt)}</li>`).join("")||`<li style="color:var(--mute)">Chưa có ý kiến nào.</li>`;
+  el.innerHTML=c.map(x=>`<li class="${x.who===me()?"mine":""}"><small>${av(x.who,20)}${esc(x.who)} · ${esc(fmt(x.at))}</small>${esc(x.txt)}</li>`).join("")||`<li style="color:var(--mute)">Chưa có ý kiến nào.</li>`;
 }
 
 /* ---------- chat ---------- */
@@ -411,7 +473,7 @@ function msgHtml(m){
     const img=/^image\//.test(m.mime)?`<img class="cimg" alt="${esc(m.fname)}" loading="lazy" src="https://drive.google.com/thumbnail?id=${encodeURIComponent(m.fid)}&sz=w600">`:"";
     f=`<a class="cf" href="${esc(m.furl)}" target="_blank" rel="noopener">${img?"":`<span style="font-size:26px">${fico(m.mime)}</span>`}<div>${img}<b>${esc(m.fname)}</b><span>${fsize(m.size)} · bấm để mở / tải về</span></div></a>`;
   }
-  return `<div class="cmsg${mine?" me":""}"><small>${mine?"":esc(m.who)+" · "}${t.toLocaleTimeString("vi-VN",{hour:"2-digit",minute:"2-digit"})}</small><div class="cb">${esc(m.txt)}${f}</div></div>`;
+  return `<div class="cmsg${mine?" me":""}"><small>${mine?"":av(m.who,20)+esc(m.who)+" · "}${t.toLocaleTimeString("vi-VN",{hour:"2-digit",minute:"2-digit"})}</small><div class="cb">${esc(m.txt)}${f}</div></div>`;
 }
 function drawChat(){
   const box=$("cmsgs"),atBottom=box.scrollHeight-box.scrollTop-box.clientHeight<80;
@@ -465,11 +527,12 @@ $("ctxt").addEventListener("paste",e=>{const f=[...(e.clipboardData?.files||[])]
 function applyData(json){
   const first=!loaded;const d=JSON.parse(json);ME=d.me;team=d.team;tasks=d.tasks;loaded=true;
   document.querySelector('nav [data-v="tong"]').textContent="Tổng quan";
-  $("meName").textContent=ME.name;
+  $("meName").textContent=ME.name;$("meAv").innerHTML=av(ME.name,32)+" ";
   if(first)loadSeen();
   if(!$("ov").classList.contains("on"))render();else renderStats();
   notify();
   chatFromPayload(d.chat);
+  syncAv(d.av);
 }
 function fail(e){
   const m=String(e&&e.message||e);
@@ -573,13 +636,19 @@ document.addEventListener("click",async e=>{
   if(b.id==="bell")return openFeed();
   if(b.id==="feedRead"){seenAll=Date.now();seenTask={};saveSeen();notify();openFeed();return}
   if(b.id==="c_send"){const v=$("c_txt").value.trim();if(!v)return;b.disabled=true;if(await act("addComment",S.modal.id,v)){$("c_txt").value="";seenTask[S.modal.id]=Date.now();saveSeen();drawCmts()}b.disabled=false;return}
-  if(b.id==="pinBtn"){S.modal={kind:"pin"};show("Tài khoản của tôi",`<div style="font-size:14px;color:var(--mute)">Họ tên hiển thị: <b style="color:var(--ink)">${esc(ME.name)}</b> (do quản trị đặt)</div>
+  if(b.id==="pinBtn"){S.modal={kind:"pin"};show("Tài khoản của tôi",`<div class="sub" style="font-size:16px;color:var(--ink);font-weight:600;margin-top:0">Ảnh đại diện</div>
+  ${adm()?`<label>Đổi ảnh cho<select id="a_who">${team.map(n=>`<option${n===me()?" selected":""}>${esc(n)}</option>`).join("")}</select></label>`:""}
+  <div class="avbox"><span id="a_prev">${av(ME.name,96)}</span><div class="acts"><label class="pri" style="display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:12px;cursor:pointer;flex-direction:row;color:#0a2540;font-weight:700;font-size:16px">Chọn ảnh…<input id="a_file" type="file" accept="image/*" hidden></label><button id="a_del">Xóa ảnh</button></div></div>
+  <div style="font-size:12px;color:var(--mute)">Ảnh được cắt vuông và thu nhỏ tự động. Mọi người trong tổ đều thấy ảnh này.</div>
+  <div id="a_msg" style="font-size:14px"></div>
+  <div style="font-size:14px;color:var(--mute)">Họ tên hiển thị: <b style="color:var(--ink)">${esc(ME.name)}</b> (do quản trị đặt)</div>
   <div class="sub" style="font-size:16px;color:var(--ink);font-weight:600;margin-top:4px">Tên đăng nhập</div>
   <label>Tên đăng nhập hiện tại: <b style="color:var(--ink)" id="u_cur">${esc(ME.user||"")}</b><input id="u_new" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="30" placeholder="Tên mới, vd: khoa.dinh"></label>
   <div style="font-size:12px;color:var(--mute)">3–30 ký tự: chữ không dấu, số, dấu chấm (.) hoặc gạch dưới (_).</div>
   <div class="acts"><button id="u_save">Đổi tên đăng nhập</button></div><div id="u_msg" style="font-size:14px"></div>
   <div class="sub" style="font-size:16px;color:var(--ink);font-weight:600">Mã PIN</div>
   <label>PIN hiện tại<input id="p_old" type="password" inputmode="numeric" maxlength="8" autocomplete="current-password"></label><label>PIN mới (4–8 chữ số)<input id="p_new" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label><label>Nhập lại PIN mới<input id="p_new2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label><div class="acts"><button class="pri" id="p_save">Đổi PIN</button></div><div id="p_msg" style="font-size:14px;color:var(--pink)"></div>`);return}
+  if(b.id==="a_del"){const n=avTarget();if(!AV[n]){$("a_msg").style.color="var(--mute)";$("a_msg").textContent="Chưa có ảnh để xóa.";return}b.disabled=true;await saveAv("",n);b.disabled=false;return}
   if(b.id==="u_save"){const v=$("u_new").value.trim().toLowerCase(),msg=$("u_msg");
     if(!/^[a-z0-9._]{3,30}$/.test(v)){msg.style.color="var(--pink)";msg.textContent="Tên đăng nhập gồm 3–30 ký tự: chữ không dấu, số, dấu chấm hoặc gạch dưới.";return}
     b.disabled=true;msg.style.color="var(--mute)";msg.textContent="Đang đổi…";
@@ -614,6 +683,10 @@ document.addEventListener("input",e=>{
   if(e.target.id==="k_pct")$("k_pv").textContent=e.target.value+"%";
 });
 document.addEventListener("change",e=>{
+  if(e.target.id==="a_who")$("a_prev").innerHTML=av(e.target.value,96);
+  if(e.target.id==="a_file"){const f=e.target.files[0];e.target.value="";if(!f)return;const n=avTarget();
+    shrinkImg(f).then(d=>{$("a_prev").innerHTML=`<span class="av" style="width:96px;height:96px"><img src="${d}" alt=""></span>`;return saveAv(d,n)})
+      .catch(x=>{$("a_msg").style.color="var(--pink)";$("a_msg").textContent=String(x.message||x)})}
   if(e.target.id==="fw"){S.fw=e.target.value;render()}
   if(e.target.id==="fs"){S.fs=e.target.value;render()}
   if(e.target.id==="per"){S.per=e.target.value;render()}

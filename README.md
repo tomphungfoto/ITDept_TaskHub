@@ -5,6 +5,7 @@
 ## Tính năng
 
 - **Đăng nhập bằng tên đăng nhập (username) + mã PIN.** Không cần tài khoản Google hay tài khoản nào khác. Mỗi người tự đổi username và PIN trong mục **Tài khoản**. Phiên đăng nhập giữ 90 ngày.
+- **Ảnh đại diện:** mỗi người tự tải ảnh lên trong mục **Tài khoản**. Quản trị đổi được ảnh cho bất kỳ ai. Ảnh tự cắt vuông, thu nhỏ còn 200×200 px và hiện ở thanh trên cùng, thẻ Tổng quan, thẻ công việc, ý kiến và chat. Người chưa có ảnh hiện chữ cái đầu của tên.
 - **Giao việc:** tên việc, nội dung, **người chủ trì**, **người phối hợp** (nhiều người), hạn hoàn thành, mức ưu tiên.
 - **Cập nhật tiến độ:** trạng thái (Mới giao / Đang làm / Chờ duyệt / Hoàn thành), % tiến độ, báo cáo vào **nhật ký**.
 - **Ghi chú công việc** riêng cho từng việc, ai có liên quan cũng sửa được, ghi lại người sửa cuối.
@@ -35,6 +36,7 @@ Dữ liệu nằm trong bảng tính chứa script:
 |---|---|
 | `Tasks` | Mỗi dòng một việc: `id, title, desc, who, co, due, prio, status, pct, by, created, done, updated, note, noteBy, noteAt, log, cmts` (`co`, `log`, `cmts` lưu dạng JSON) |
 | `Team` | `Tên` (tên hiển thị), `Mã PIN`, `Email`, `Quản trị (TRUE/FALSE)`, `Tên đăng nhập` (tự tạo từ tên nếu để trống, vd. "Ngọc Anh" → `ngocanh`) |
+| `Avatars` | Ảnh đại diện: `name, ver, data` (`data` là ảnh JPEG nhỏ dạng data URL). Tự tạo khi cần, xóa dòng để xóa ảnh |
 | `Chat` | Tin nhắn chat: `id, at, who, txt, fname, furl, fid, mime, size` |
 
 ## Cài đặt (thủ công, khoảng 10 phút)
