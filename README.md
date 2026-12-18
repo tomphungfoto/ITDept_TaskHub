@@ -12,12 +12,17 @@
 - **Cảnh báo hạn:** quá hạn, hạn hôm nay, còn ≤ 2 ngày.
 - **Tổng quan** theo từng người. **Biểu đồ vòng tròn** của cả tổ và từng người, mọi thành viên đều xem được.
 - **Đã hoàn thành:** danh sách việc đã xong của cả tổ, gom theo tháng, ghi rõ người chủ trì, người phối hợp và đúng hạn hay trễ hạn. Mọi người đều xem được.
-- **Chat cả tổ** (nút 💬 góc dưới bên phải): nhắn tin, **gửi file** tối đa 10 MB (lưu trong thư mục Google Drive của người triển khai), xem trước ảnh, có pop-up và số đếm tin chưa đọc.
+- **Chat** (nút 💬 góc dưới bên phải): phòng **Cả tổ** và **chat riêng 1-1** giữa từng thành viên (chỉ hai người thấy). Gửi **file** tối đa 10 MB (lưu trong thư mục Google Drive của người triển khai), xem trước ảnh, pop-up và số đếm tin chưa đọc theo từng cuộc trò chuyện.
+- **Giao diện 3 màu:** xanh navy (nền), xanh dương nhạt (màu chính), hồng đỏ (chỉ dùng để cảnh báo: quá hạn, tin chưa đọc). Avatar chữ viết tắt cho từng người, hiệu ứng đếm số, pháo giấy khi hoàn thành việc. Tối ưu cho điện thoại.
 - **Copy tin nhắc** / **báo cáo tổng hợp** để dán vào Zalo.
 - **Email nhắc việc tự động** 7:45 sáng thứ 2–6: mỗi người nhận danh sách việc quá hạn hoặc sắp đến hạn của mình, quản trị nhận thêm bản tổng hợp.
 - **Phân quyền:**
   - **Quản trị:** thấy toàn bộ việc và số liệu của mọi người, được xóa việc.
   - **Thành viên:** xem được việc và biểu đồ của cả tổ. Các ô số liệu trên cùng và thẻ Tổng quan chỉ tính việc của mình. Chỉ cập nhật được việc mình chủ trì, phối hợp hoặc đã giao. Chỉ người giao việc hoặc quản trị mới sửa được nội dung việc. Quyền được kiểm tra ở phía máy chủ.
+
+## Logo đơn vị
+
+Mở `src/Index.html`, tìm dòng `const LOGO=""`, dán ảnh logo dạng `data:image/jpeg;base64,...` vào giữa hai dấu nháy. Ảnh nên rộng khoảng 280px. Để trống thì logo tự ẩn. Dòng tên đơn vị ở đầu trang nằm trong thẻ `<div class="org">`.
 
 ## Cấu trúc
 
@@ -35,7 +40,7 @@ Dữ liệu nằm trong bảng tính chứa script:
 |---|---|
 | `Tasks` | Mỗi dòng một việc: `id, title, desc, who, co, due, prio, status, pct, by, created, done, updated, note, noteBy, noteAt, log, cmts` (`co`, `log`, `cmts` lưu dạng JSON) |
 | `Team` | `Tên` (tên hiển thị), `Mã PIN`, `Email`, `Quản trị (TRUE/FALSE)`, `Tên đăng nhập` (tự tạo từ tên nếu để trống, vd. "Ngọc Anh" → `ngocanh`) |
-| `Chat` | Tin nhắn chat: `id, at, who, txt, fname, furl, fid, mime, size` |
+| `Chat` | Tin nhắn chat: `id, at, who, txt, fname, furl, fid, mime, size, to` (`to` rỗng = phòng chung, có tên = chat riêng) |
 
 ## Cài đặt (thủ công, khoảng 10 phút)
 
@@ -74,9 +79,21 @@ clasp deploy -i <DEPLOYMENT_ID>      # cập nhật bản triển khai hiện c�
 | `installTrigger()` | Bật email nhắc việc ~7:45 sáng hằng ngày, tự bỏ qua thứ 7 và CN |
 | `testReminders()` | Gửi thử email nhắc ngay (chỉ gửi vào ngày làm việc) |
 
+## Nhắc việc qua nhóm Zalo (tùy chọn)
+
+Dùng Zalo Bot Platform (bot.zaloplatforms.com):
+
+1. Tạo bot, chép **Bot Token**.
+2. Apps Script → **⚙ Cài đặt dự án → Thuộc tính tập lệnh**: thêm `ZALO_BOT_TOKEN`.
+3. Thêm bot vào nhóm Zalo, nhắn một câu có nhắc tên bot, chạy `zaloTimNhom()` rồi xem Nhật ký thực thi để lấy ID nhóm.
+4. Thêm thuộc tính `ZALO_GROUP_ID`, chạy `zaloGuiThu()` để thử.
+
+Sau khi cấu hình, app gửi bản nhắc việc vào nhóm lúc 7:45 sáng thứ 2–6 (cùng lúc với email) và báo lên nhóm mỗi khi có việc mới. Muốn tắt báo việc mới thì đặt `ZALO_ON_NEW_TASK = false`.
+
 ## Lưu ý bảo mật
 
 - Mã PIN lưu dạng văn bản trong sheet `Team`. Chỉ chia sẻ bảng tính cho người quản trị.
 - File gửi qua chat được chia sẻ chế độ **"Bất kỳ ai có đường liên kết"** để thành viên không cần tài khoản Google vẫn mở được. Không gửi tài liệu mật qua chat.
+- Chat riêng chỉ được ẩn trong ứng dụng. Người sở hữu bảng tính vẫn đọc được mọi tin nhắn trong sheet `Chat`.
 - Đây là công cụ quản lý công việc nội bộ đơn giản, **không dùng cho thông tin mật**.
 - Gmail cá nhân gửi được khoảng 100 email/ngày qua MailApp, Google Workspace được nhiều hơn.

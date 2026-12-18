@@ -11,7 +11,7 @@ const TCOLS = ['id','title','desc','who','co','due','prio','status','pct','by','
 const EMAIL_ADMIN_ON_COMMENT = true;
 // Chat: dung lượng tối đa mỗi file gửi kèm (byte)
 const CHAT_MAX_FILE = 10 * 1024 * 1024;
-const CHAT_COLS = ['id','at','who','txt','fname','furl','fid','mime','size'];
+const CHAT_COLS = ['id','at','who','txt','fname','furl','fid','mime','size','to'];  // to: rỗng = phòng chung, có tên = chat riêng
 const TEAM_HEAD = ['Tên', 'Mã PIN', 'Email (nhận nhắc việc)', 'Quản trị (TRUE/FALSE)', 'Tên đăng nhập'];
 const ST = {moi:'Mới giao', lam:'Đang làm', duyet:'Chờ duyệt', xong:'Hoàn thành'};
 // Danh sách mặc định khi chạy setup() lần đầu — sửa tên trực tiếp trong sheet "Team" sau đó.
@@ -100,6 +100,15 @@ function readTeam_() {
     .map(x => ({name: String(x.r[0]).trim(), pin: String(x.r[1]).trim(), email: String(x.r[2]).trim(),
                 admin: x.a === true || String(x.a).toUpperCase() === 'TRUE', user: String(x.r[4]).trim().toLowerCase()}));
 }
+// Bộ nhớ đệm danh sách tổ 60 giây để mỗi thao tác không phải đọc lại sheet Team
+function team_() {
+  const c = CacheService.getScriptCache(), v = c.get('team');
+  if (v) return JSON.parse(v);
+  const t = readTeam_();
+  c.put('team', JSON.stringify(t), 60);
+  return t;
+}
+function dropTeamCache_() { CacheService.getScriptCache().remove('team'); }
 function teamRow_(name) {
   const s = sh_('Team'), n = s.getLastRow();
   const i = s.getRange(2, 1, n - 1, 1).getDisplayValues().map(r => String(r[0]).trim()).indexOf(name);
@@ -172,6 +181,7 @@ function changePin(tok, oldPin, newPin) {
     if (!/^\d{4,8}$/.test(newPin)) throw new Error('PIN mới phải gồm 4–8 chữ số.');
     if (newPin === oldPin) throw new Error('PIN mới phải khác PIN cũ.');
     sh_('Team').getRange(teamRow_(m.name), 2).setNumberFormat('@').setValue(newPin);
+    dropTeamCache_();
     // giữ phiên hiện tại, các thiết bị khác phải đăng nhập lại
     const p = PropertiesService.getScriptProperties(), o = JSON.parse(p.getProperty('t_' + tok));
     o.pin = newPin; p.setProperty('t_' + tok, JSON.stringify(o));
@@ -186,6 +196,7 @@ function changeUsername(tok, newUser) {
     if (u === m.user) throw new Error('Tên đăng nhập mới trùng tên hiện tại.');
     if (readTeam_().some(x => x.name !== m.name && (x.user === u || x.name.toLowerCase() === u))) throw new Error('Tên đăng nhập "' + u + '" đã có người dùng.');
     sh_('Team').getRange(teamRow_(m.name), 5).setNumberFormat('@').setValue(u);
+    dropTeamCache_();
     return u;
   });
 }
@@ -195,7 +206,7 @@ function who_(tok) {
   const v = tok && PropertiesService.getScriptProperties().getProperty('t_' + tok);
   if (!v) throw new Error('AUTH');
   const o = JSON.parse(v);
-  const m = readTeam_().find(x => x.name === o.n);
+  const m = team_().find(x => x.name === o.n);
   // hết hạn, bị xóa khỏi tổ, hoặc anh đổi PIN -> phải đăng nhập lại
   if (o.e < Date.now() || !m || m.pin !== o.pin) throw new Error('AUTH');
   return m;
@@ -203,8 +214,9 @@ function who_(tok) {
 function mine_(t, n) { return t.who === n || t.by === n || (t.co || []).indexOf(n) >= 0; }
 function payload_(m) {
   const all = readTasks_();
-  const chat = readChat_(60).map(x => ({at: x.at, who: x.who, txt: x.txt ? x.txt.slice(0, 120) : (x.fname ? '📎 ' + x.fname : '')}));
-  return JSON.stringify({me: {name: m.name, admin: m.admin, user: m.user}, team: readTeam_().map(x => x.name),
+  const chat = readChat_(400).filter(x => visible_(x, m.name)).slice(-120)
+    .map(x => ({at: x.at, who: x.who, to: x.to || '', txt: x.txt ? x.txt.slice(0, 120) : (x.fname ? '📎 ' + x.fname : '')}));
+  return JSON.stringify({me: {name: m.name, admin: m.admin, user: m.user}, team: team_().map(x => x.name),
     tasks: all, chat: chat});  // ai cũng xem được việc của cả tổ; quyền sửa kiểm tra ở find_()
 }
 function getData(tok) { return payload_(who_(tok)); }
@@ -216,9 +228,12 @@ function chatSheet_() {
   if (!s) {
     s = ss.insertSheet('Chat');
     s.getRange(1, 1, 1, CHAT_COLS.length).setValues([CHAT_COLS]).setFontWeight('bold');
-    s.getRange('A:I').setNumberFormat('@');
+    s.getRange('A:J').setNumberFormat('@');
     s.setFrozenRows(1);
+  } else if (!CacheService.getScriptCache().get('chatcols') && s.getLastColumn() < CHAT_COLS.length) {
+    s.getRange(1, 1, 1, CHAT_COLS.length).setValues([CHAT_COLS]).setFontWeight('bold');
   }
+  CacheService.getScriptCache().put('chatcols', '1', 21600);
   return s;
 }
 function readChat_(limit) {
@@ -232,10 +247,12 @@ function readChat_(limit) {
     return o;
   });
 }
+// Tin nhắn người dùng được xem: phòng chung + tin riêng mình gửi/nhận
+function visible_(m, name) { return !m.to || m.to === name || m.who === name; }
 function getChat(tok, since) {
-  who_(tok);
+  const me = who_(tok);
   since = Number(since) || 0;
-  return JSON.stringify(readChat_(300).filter(m => m.at > since).slice(-150));
+  return JSON.stringify(readChat_(1500).filter(m => m.at > since && visible_(m, me.name)).slice(-400));
 }
 function chatFolder_() {
   const p = PropertiesService.getScriptProperties();
@@ -245,9 +262,11 @@ function chatFolder_() {
   p.setProperty('chatFolder', f.getId());
   return f;
 }
-function sendChat(tok, txt, file) {
+function sendChat(tok, txt, file, to) {
   const m = who_(tok);
   txt = String(txt || '').trim();
+  to = String(to || '').trim();
+  if (to && (to === m.name || !team_().some(x => x.name === to))) throw new Error('Người nhận không hợp lệ.');
   if (!txt && !file) throw new Error('Nhập nội dung hoặc chọn file.');
   if (txt.length > 4000) throw new Error('Tin nhắn quá dài (tối đa 4000 ký tự).');
   let f = {};
@@ -263,13 +282,10 @@ function sendChat(tok, txt, file) {
     try { df.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
     f = {fname: name, furl: df.getUrl(), fid: df.getId(), mime: blob.getContentType(), size: bytes.length};
   }
-  return withLock_(() => {
-    const msg = Object.assign({id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now(), who: m.name, txt: txt}, f);
-    const s = chatSheet_();
-    s.getRange(s.getLastRow() + 1, 1, 1, CHAT_COLS.length).setNumberFormat('@')
-      .setValues([CHAT_COLS.map(c => msg[c] === undefined ? '' : String(msg[c]))]);
-    return JSON.stringify(msg);
-  });
+  // appendRow tự đảm bảo không ghi đè khi nhiều người gửi cùng lúc, không cần khóa bảng tính
+  const msg = Object.assign({id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now(), who: m.name, txt: txt, to: to}, f);
+  chatSheet_().appendRow(CHAT_COLS.map(c => msg[c] === undefined ? '' : String(msg[c])));
+  return JSON.stringify(msg);
 }
 
 /* ================= Thao tác công việc ================= */
@@ -284,7 +300,8 @@ function addLog_(t, who, txt) { t.log = (t.log || []).concat({at: Date.now(), wh
 function find_(id, m) { const t = readTasks_().find(x => x.id === id); if (!t || (m && !m.admin && !mine_(t, m.name))) throw new Error('Không tìm thấy việc (có thể đã bị xóa hoặc không thuộc về bạn).'); return t; }
 
 function saveTask(tok, d) {
-  return withLock_(() => {
+  let newTask = null;
+  const res = withLock_(() => {
     const m = who_(tok), now = Date.now();
     d = d || {};
     const title = String(d.title || '').trim();
@@ -308,9 +325,19 @@ function saveTask(tok, d) {
         done: '', updated: now, note: '', noteBy: '', noteAt: '', log: [], cmts: []};
       addLog_(t, m.name, 'Giao việc: chủ trì ' + (t.who || '—') + (co.length ? ', phối hợp ' + co.join(', ') : '') + (due ? ', hạn ' + vn_(due) : ''));
       writeTask_(t);
+      newTask = t;
     }
     return payload_(m);
   });
+  if (newTask && ZALO_ON_NEW_TASK) {
+    try {
+      const t = newTask, P = {cao: 'GẤP', tb: 'Bình thường', thap: 'Thấp'};
+      zaloSend_('📌 VIỆC MỚI: ' + t.title + '\n• Chủ trì: ' + (t.who || '—') + (t.co.length ? '\n• Phối hợp: ' + t.co.join(', ') : '') +
+        (t.due ? '\n• Hạn: ' + vn_(t.due) + '/' + t.due.slice(0, 4) : '') + '\n• Mức độ: ' + P[t.prio] + '\n• Giao bởi: ' + t.by +
+        (t.desc ? '\n\n' + t.desc.slice(0, 600) : '') + '\n\nXem chi tiết: ' + (ScriptApp.getService().getUrl() || ''));
+    } catch (e) { Logger.log('Không gửi được Zalo: ' + e.message); }
+  }
+  return res;
 }
 
 function updateTask(tok, id, st, pct, txt) {
@@ -425,6 +452,64 @@ function sendReminders() {
       body: 'TỔ TIN HỌC — TÌNH HÌNH CÔNG VIỆC ngày ' + dstr + '\n\n' + blocks.join('\n\n') + '\n\nMở app: ' + url
     }));
   }
+
+  // Nhắc việc vào nhóm Zalo (nếu đã khai báo bot)
+  if (zaloCfg_().tok && zaloCfg_().chat && open.length) {
+    const blocks = team.map(m => {
+      const mine = hot.filter(t => t.who === m.name || (t.co || []).indexOf(m.name) >= 0);
+      if (!mine.length) return null;
+      return '👤 ' + m.name + ':\n' + mine.map((t, i) => line(t, i, m.name)).join('\n');
+    }).filter(Boolean);
+    const late = open.filter(t => t.due && left(t.due) < 0).length;
+    const head = '⏰ NHẮC VIỆC TỔ TIN HỌC — ' + dstr + '\nĐang mở: ' + open.length + ' việc' + (late ? ' · QUÁ HẠN: ' + late : '') + '\n';
+    try {
+      zaloSend_(head + (blocks.length ? '\nViệc quá hạn hoặc sắp đến hạn (≤ 2 ngày):\n\n' + blocks.join('\n\n') : '\nKhông có việc nào quá hạn hoặc sắp đến hạn. 👍') + '\n\nCập nhật tiến độ tại: ' + url);
+    } catch (e) { Logger.log('Không gửi được Zalo: ' + e.message); }
+  }
+}
+
+/* ================= Zalo Bot: nhắc việc vào nhóm Zalo =================
+ * 1. Tạo bot tại https://bot.zaloplatforms.com, chép Bot Token.
+ * 2. Apps Script → ⚙ Cài đặt dự án → Thuộc tính tập lệnh: thêm ZALO_BOT_TOKEN = <token>.
+ * 3. Thêm bot vào nhóm Zalo, nhắn 1 câu trong nhóm có nhắc tên bot, rồi chạy zaloTimNhom() để lấy ID nhóm.
+ * 4. Thêm thuộc tính ZALO_GROUP_ID = <ID nhóm>. Chạy zaloGuiThu() để thử.
+ */
+const ZALO_ON_NEW_TASK = true;   // báo lên nhóm mỗi khi có việc mới được giao
+function zaloCfg_() {
+  const p = PropertiesService.getScriptProperties();
+  return {tok: (p.getProperty('ZALO_BOT_TOKEN') || '').trim(), chat: (p.getProperty('ZALO_GROUP_ID') || '').trim()};
+}
+function zaloApi_(method, payload) {
+  const c = zaloCfg_();
+  if (!c.tok) throw new Error('Chưa khai báo ZALO_BOT_TOKEN trong Thuộc tính tập lệnh.');
+  const r = UrlFetchApp.fetch('https://bot-api.zaloplatforms.com/bot' + c.tok + '/' + method, {
+    method: 'post', contentType: 'application/json', payload: JSON.stringify(payload || {}), muteHttpExceptions: true});
+  let j = {};
+  try { j = JSON.parse(r.getContentText() || '{}'); } catch (e) {}
+  if (r.getResponseCode() >= 300 || j.ok === false) throw new Error('Zalo trả lỗi ' + r.getResponseCode() + ': ' + (j.description || r.getContentText()).slice(0, 300));
+  return j.result;
+}
+function zaloSend_(text, chatId) {
+  const chat = chatId || zaloCfg_().chat;
+  if (!chat || !zaloCfg_().tok) return;   // chưa cấu hình thì bỏ qua
+  for (let i = 0; i < text.length; i += 1900) zaloApi_('sendMessage', {chat_id: chat, text: text.slice(i, i + 1900)});
+}
+/* Chạy hàm này để tìm ID nhóm Zalo (sau khi đã thêm bot vào nhóm và nhắn 1 câu nhắc tên bot) */
+function zaloTimNhom() {
+  const res = zaloApi_('getUpdates', {timeout: 30});
+  const list = Array.isArray(res) ? res : (res ? [res] : []);
+  if (!list.length) { Logger.log('Chưa thấy tin nhắn nào. Hãy nhắn 1 câu trong nhóm có nhắc tên bot (@tên bot) rồi chạy lại.'); return; }
+  list.forEach(u => {
+    const msg = u.message || u, chat = msg.chat || {};
+    Logger.log('ID: ' + chat.id + ' | loại: ' + (chat.chat_type || chat.type || '?') + ' | tên: ' + (chat.display_name || chat.title || chat.name || '') + ' | tin: ' + (msg.text || ''));
+  });
+  Logger.log('Dữ liệu gốc: ' + JSON.stringify(res).slice(0, 1500));
+}
+/* Gửi thử 1 tin vào nhóm */
+function zaloGuiThu() {
+  if (!zaloCfg_().chat) throw new Error('Chưa khai báo ZALO_GROUP_ID.');
+  zaloSend_('✅ IT Dept - Task Hub đã kết nối Zalo. Từ nay nhắc việc sẽ được gửi vào nhóm này lúc 7:45 sáng thứ 2–6.');
+  Logger.log('Đã gửi thử. Kiểm tra nhóm Zalo.');
 }
 
 /* Chạy thử gửi email ngay (chỉ gửi vào ngày làm việc, thứ 2–6) */
